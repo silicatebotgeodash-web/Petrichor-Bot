@@ -3,7 +3,6 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/ui/TextInput.hpp>
-#include <fstream>
 #include <sstream>
 #include <chrono>
 using namespace geode::prelude;
@@ -19,8 +18,26 @@ static int g_maxLate = 0, g_played = 0, g_ticks = 0;
 static double g_tps = 0;
 static std::string g_name = "macro1";
 
-static std::filesystem::path pathOf(std::string const& n) {
-    return Mod::get()->getSaveDir() / (n + ".pbm");
+using Names = std::vector<std::string>;
+static Names macroNames() {
+    return Mod::get()->getSavedValue<Names>("names");
+}
+static std::string macroData(std::string const& n) {
+    return Mod::get()->getSavedValue<std::string>("macro-" + n);
+}
+static void storeMacro(std::string const& n, std::string const& data) {
+    Mod::get()->setSavedValue<std::string>("macro-" + n, data);
+    auto names = macroNames();
+    if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(n);
+    Mod::get()->setSavedValue<Names>("names", names);
+    (void)Mod::get()->saveData();
+}
+static void removeMacro(std::string const& n) {
+    auto names = macroNames();
+    std::erase(names, n);
+    Mod::get()->setSavedValue<Names>("names", names);
+    Mod::get()->setSavedValue<std::string>("macro-" + n, "");
+    (void)Mod::get()->saveData();
 }
 static bool validName(std::string const& n) {
     return !n.empty() && n.find_first_of("/\\.") == std::string::npos;
@@ -197,22 +214,23 @@ class BotPopup : public geode::Popup {
             auto n = m_input->getString();
             if (!validName(n)) return;
             g_name = n;
-            std::ofstream(pathOf(n)) << serialize();
+            storeMacro(n, serialize());
             refresh();
         });
         button("Ganti nama", 165, 130, [this] {
             auto n = m_input->getString();
-            std::error_code ec;
-            if (!validName(n) || std::filesystem::exists(pathOf(n), ec)) return;
-            std::filesystem::rename(pathOf(g_name), pathOf(n), ec);
-            if (!ec) g_name = n;
+            auto names = macroNames();
+            if (!validName(n) || std::find(names.begin(), names.end(), n) != names.end()) return;
+            if (std::find(names.begin(), names.end(), g_name) == names.end()) return;
+            storeMacro(n, macroData(g_name));
+            removeMacro(g_name);
+            g_name = n;
             refresh();
         });
         button("Hapus", 280, 130, [this] {
             createQuickPopup("Hapus", fmt::format("Hapus {}?", g_name), "Batal", "Hapus", [this, self = Ref(this)](auto, bool yes) {
                 if (!yes) return;
-                std::error_code ec;
-                std::filesystem::remove(pathOf(g_name), ec);
+                removeMacro(g_name);
                 refresh();
             });
         });
@@ -223,20 +241,15 @@ class BotPopup : public geode::Popup {
             refresh();
         });
         button("Cari", 340, 165, [this] { g_name = m_input->getString(); refresh(); });
-        std::error_code ec;
-        std::vector<std::string> names;
-        for (auto& f : std::filesystem::directory_iterator(Mod::get()->getSaveDir(), ec))
-            if (f.path().extension() == ".pbm") names.push_back(f.path().stem().string());
+        auto names = macroNames();
         std::sort(names.begin(), names.end());
         bool exact = std::find(names.begin(), names.end(), g_name) != names.end();
         int row = 0;
         for (auto& n : names) {
             if (!exact && n.find(g_name) == std::string::npos) continue;
             button(n.c_str(), 100 + (row % 2) * 180, 70 - (row / 2) * 25, [this, n] {
-                std::ifstream in(pathOf(n));
-                std::stringstream s; s << in.rdbuf();
                 setState(BotState::Idle);
-                if (parse(s.str())) g_name = n;
+                if (parse(macroData(n))) g_name = n;
                 refresh();
             }, n == g_name);
             if (++row == 6) break;
