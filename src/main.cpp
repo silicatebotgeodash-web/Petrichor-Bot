@@ -8,11 +8,11 @@
 #include <chrono>
 using namespace geode::prelude;
 
-struct Event { int tick, button, down, p1; };
-enum class State { Idle, Record, Play };
+struct BotInput { int tick, button, down, p1; };
+enum class BotState { Idle, Record, Play };
 
-static State g_state = State::Idle;
-static std::vector<Event> g_events;
+static BotState g_state = BotState::Idle;
+static std::vector<BotInput> g_events;
 static size_t g_next = 0;
 static bool g_inject = false;
 static int g_maxLate = 0, g_played = 0, g_ticks = 0;
@@ -36,8 +36,8 @@ static bool parse(std::string const& text) {
     std::string head;
     in >> head;
     if (head != "PBM1") return false;
-    std::vector<Event> out;
-    Event e;
+    std::vector<BotInput> out;
+    BotInput e;
     while (in >> e.tick >> e.button >> e.down >> e.p1) {
         if (e.tick < 0 || e.button < 1 || e.button > 3) return false;
         out.push_back(e);
@@ -55,7 +55,7 @@ static void releaseAll() {
     if (auto l = PlayLayer::get())
         for (int b = 1; b <= 3; b++) { send(l, false, b, true); send(l, false, b, false); }
 }
-static void setState(State s) {
+static void setState(BotState s) {
     releaseAll();
     g_state = s;
 }
@@ -63,16 +63,16 @@ static void setState(State s) {
 class $modify(GJBaseGameLayer) {
     void handleButton(bool down, int button, bool p1) {
         // sentuhan manual diabaikan saat playback
-        if (g_state == State::Play && !g_inject && PlayLayer::get()) return;
+        if (g_state == BotState::Play && !g_inject && PlayLayer::get()) return;
         GJBaseGameLayer::handleButton(down, button, p1);
-        if (g_state == State::Record && !g_inject && PlayLayer::get())
+        if (g_state == BotState::Record && !g_inject && PlayLayer::get())
             g_events.push_back({ (int)m_gameState.m_currentProgress, button, down, p1 });
     }
     void processCommands(float dt, bool half, bool last) {
         GJBaseGameLayer::processCommands(dt, half, last);
         if (!PlayLayer::get()) return;
         g_ticks++;
-        if (g_state != State::Play) return;
+        if (g_state != BotState::Play) return;
         int now = m_gameState.m_currentProgress;
         while (g_next < g_events.size() && g_events[g_next].tick <= now) {
             auto e = g_events[g_next++];
@@ -89,7 +89,7 @@ class $modify(PetrichorPlay, PlayLayer) {
         releaseAll();
         PlayLayer::resetLevel();
         int now = m_gameState.m_currentProgress;
-        if (g_state == State::Record) {
+        if (g_state == BotState::Record) {
             // potong input setelah checkpoint, lalu lepas tombol yang tertahan
             std::erase_if(g_events, [&](auto& e) { return e.tick >= now; });
             bool held[2][4] = {};
@@ -110,18 +110,18 @@ class $modify(PetrichorPlay, PlayLayer) {
     }
     void levelComplete() {
         bool old = m_isTestMode;
-        if (g_state != State::Idle && Mod::get()->getSettingValue<bool>("safe-mode")) m_isTestMode = true;
+        if (g_state != BotState::Idle && Mod::get()->getSettingValue<bool>("safe-mode")) m_isTestMode = true;
         PlayLayer::levelComplete();
         m_isTestMode = old;
     }
     void destroyPlayer(PlayerObject* p, GameObject* o) {
         bool old = m_isTestMode;
-        if (g_state != State::Idle && Mod::get()->getSettingValue<bool>("safe-mode")) m_isTestMode = true;
+        if (g_state != BotState::Idle && Mod::get()->getSettingValue<bool>("safe-mode")) m_isTestMode = true;
         PlayLayer::destroyPlayer(p, o);
         m_isTestMode = old;
     }
     void onQuit() {
-        setState(State::Idle);
+        setState(BotState::Idle);
         PlayLayer::onQuit();
     }
 };
@@ -172,13 +172,13 @@ class BotPopup : public geode::Popup {
         label(fmt::format("Status: {}", st[(int)g_state]), 155);
         label(fmt::format("{} ({} event)", g_name, g_events.size()), 130);
         button("Rekam", 100, 85, [this] {
-            g_events.clear(); setState(State::Record); restart();
+            g_events.clear(); setState(BotState::Record); restart();
         });
         button("Putar", 190, 85, [this] {
             if (g_events.empty()) return;
-            setState(State::Play); restart();
+            setState(BotState::Play); restart();
         });
-        button("Stop", 280, 85, [this] { setState(State::Idle); refresh(); });
+        button("Stop", 280, 85, [this] { setState(BotState::Idle); refresh(); });
         label("Rekam dan Putar mengulang level dari awal / checkpoint", 45, .3f);
     }
     void restart() {
@@ -218,7 +218,7 @@ class BotPopup : public geode::Popup {
         });
         button("Ekspor (salin)", 110, 100, [] { geode::utils::clipboard::write(serialize()); });
         button("Impor (tempel)", 270, 100, [this] {
-            setState(State::Idle);
+            setState(BotState::Idle);
             if (!parse(geode::utils::clipboard::read())) FLAlertLayer::create("Gagal", "Data macro tidak valid", "OK")->show();
             refresh();
         });
@@ -235,7 +235,7 @@ class BotPopup : public geode::Popup {
             button(n.c_str(), 100 + (row % 2) * 180, 70 - (row / 2) * 25, [this, n] {
                 std::ifstream in(pathOf(n));
                 std::stringstream s; s << in.rdbuf();
-                setState(State::Idle);
+                setState(BotState::Idle);
                 if (parse(s.str())) g_name = n;
                 refresh();
             }, n == g_name);
@@ -252,7 +252,7 @@ class BotPopup : public geode::Popup {
             button(s.c_str(), 190, 165 - (i - first) * 25, [this, i] { m_sel = i; refresh(); }, i == m_sel);
         }
         auto shift = [this](int d) {
-            setState(State::Idle);
+            setState(BotState::Idle);
             // dibatasi event tetangga supaya urutan tidak berubah
             int lo = m_sel ? g_events[m_sel - 1].tick : 0;
             int hi = m_sel + 1 < (int)g_events.size() ? g_events[m_sel + 1].tick : INT_MAX;
@@ -263,7 +263,7 @@ class BotPopup : public geode::Popup {
         button("-1", 100, 45, [shift] { shift(-1); });
         button("+1", 160, 45, [shift] { shift(1); });
         button("Hapus", 240, 45, [this] {
-            setState(State::Idle);
+            setState(BotState::Idle);
             g_events.erase(g_events.begin() + m_sel);
             refresh();
         });
