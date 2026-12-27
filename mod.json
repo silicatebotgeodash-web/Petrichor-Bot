@@ -1,12 +1,16 @@
 {
-  "geode": "5.7.1",
-  "gd": { "android": "2.2081" },
+  "geode": "6.0.0",
+  "gd": { "android": "2.2091" },
   "id": "petrichor.bot",
   "name": "Petrichor Bot",
-  "version": "v1.0.0",
+  "version": "v1.0.1",
   "developer": "Petrichor",
   "description": "Rekam, putar, dan edit macro.",
   "settings": {
-    "safe-mode": { "type": "bool", "name": "Safe Mode (jangan simpan progres bot)", "default": true }
+    "safe-mode": {
+      "type": "bool",
+      "name": "Safe Mode (jangan simpan progres bot)",
+      "default": true
+    }
   }
 }
